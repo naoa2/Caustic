@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MULTI-TASK PERFORMANCE TRACKER</title>
+    <script src="https://cdn.jsdelivr.net"></script>
+    <style>
+        :root { --accent: #673ab7; --bg: #ffffff; }
+        body { background: var(--bg); color: #333; font-family: sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; user-select: none; }
+        #menu { display: flex; background: #f8f9fa; border-bottom: 1px solid #ddd; }
+        .tab { flex: 1; padding: 12px 5px; text-align: center; cursor: pointer; border-bottom: 3px solid transparent; font-weight: bold; font-size: 0.8em; color: #666; }
+        .tab.active { background: #fff; border-bottom: 3px solid var(--accent); color: var(--accent); }
+        #main-area { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: crosshair; position: relative; background: #fff; margin: 10px; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+        #display { font-size: 4em; font-weight: bold; pointer-events: none; z-index: 5; }
+        #sub { font-size: 1.1em; color: #999; margin-top: 10px; pointer-events: none; z-index: 5; }
+        #data-panel { height: 160px; background: #fff; border-top: 1px solid #eee; padding: 10px; overflow-y: auto; }
+        .data-item { display: flex; justify-content: space-between; border-bottom: 1px solid #f5f5f5; padding: 6px 15px; font-size: 0.9em; }
+        .target { width: 50px; height: 50px; background: var(--accent); border-radius: 50%; position: absolute; cursor: pointer; transition: transform 0.1s; border: 4px solid #d1c4e9; }
+        .target:active { transform: scale(0.8); }
+        #user-info { position: absolute; top: 10px; right: 10px; color: #ccc; font-size: 0.7em; z-index: 10; }
+    </style>
+</head>
+<body>
+
+<div id="menu">
+    <div class="tab" onclick="switchTask('reflex')">反応速度</div>
+    <div class="tab" onclick="switchTask('burst')">4s連打</div>
+    <div class="tab" onclick="switchTask('multi')">30s複数</div>
+    <div class="tab" onclick="switchTask('estimate')">10s感覚</div>
+</div>
+
+<div id="user-info">ID: <span id="user-name" style="text-decoration:underline; cursor:pointer;" onclick="changeName()">?</span></div>
+
+<div id="main-area">
+    <div id="sub">READY...</div>
+    <div id="display">START</div>
+</div>
+
+<div id="data-panel"><div id="data-list">Connecting...</div></div>
+
+<script>
+const SB_URL = 'https://hqruxxuvfgqioiddgibk.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhxcnV4eHV2ZmdxaW9pZGRnaWJrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk3Mjc4OTQsImV4cCI6MjA4NTMwMzg5NH0.loOktQM0JmIWVDNH-ZzHx8nHeYXaqYKdYZdUtIPW17c';
+
+let _client, curMode = 'reflex', state = 'IDLE', startTime, count = 0, taskTimer, userName;
+
+async function init() {
+    const check = setInterval(() => {
+        if (typeof supabase !== 'undefined') {
+            clearInterval(check);
+            _client = supabase.createClient(SB_URL, SB_KEY);
+            loadMetrics();
+        }
+    }, 100);
+    userName = localStorage.getItem('study_id') || "User" + Math.floor(Math.random()*1000);
+    document.getElementById('user-name').innerText = userName;
+    switchTask('reflex');
+}
+
+function changeName() {
+    let n = prompt("Change ID:", userName);
+    if(n) { userName = n; localStorage.setItem('study_id', n); location.reload(); }
+}
+
+function switchTask(mode) {
+    clearTimeout(taskTimer);
+    curMode = mode; state = 'IDLE';
+    document.querySelectorAll('.tab').forEach((t, i) => {
+        t.classList.toggle('active', ['reflex','burst','multi','estimate'][i] === mode);
+    });
+    const area = document.getElementById('main-area');
+    area.querySelectorAll('.target').forEach(el => el.remove());
+    document.getElementById('display').style.display = 'block';
+    document.getElementById('display').innerText = 'START';
+    document.getElementById('sub').innerText = {reflex:'緑でクリック', burst:'4秒連打', multi:'30秒で何個消せるか', estimate:'10秒当て'}[mode];
+    area.style.background = 'white';
+    loadMetrics();
+}
+
+function spawnTarget() {
+    if (state !== 'RUN') return;
+    const area = document.getElementById('main-area');
+    const t = document.createElement('div');
+    t.className = 'target';
+    t.style.left = Math.random() * (area.clientWidth - 60) + 'px';
+    t.style.top = Math.random() * (area.clientHeight - 60) + 'px';
+    t.onmousedown = (e) => {
+        e.stopPropagation();
+        count++;
+        t.remove();
+        spawnTarget(); // 消えたら次を出す
+    };
+    area.appendChild(t);
+}
+
+document.getElementById('main-area').onmousedown = (e) => {
+    if (state === 'IDLE' || state === 'RESULT') {
+        if (curMode === 'multi') {
+            state = 'RUN'; count = 0;
+            document.getElementById('display').style.display = 'none';
+            for(let i=0; i<5; i++) spawnTarget(); // 最初は5個出現
+            taskTimer = setTimeout(() => {
+                state = 'RESULT';
+                document.querySelectorAll('.target').forEach(el => el.remove());
+                document.getElementById('display').style.display = 'block';
+                finishTask(count);
+            }, 30000);
+        } else if (curMode === 'burst') {
+            state = 'RUN'; count = 1; startTime = Date.now();
+            document.getElementById('display').innerText = count;
+            taskTimer = setTimeout(() => finishTask(count), 4000);
+        } else if (curMode === 'reflex') {
+            state = 'WAIT'; document.getElementById('display').innerText = '...';
+            taskTimer = setTimeout(() => {
+                state = 'RUN'; startTime = Date.now();
+                document.getElementById('main-area').style.background = '#e8f5e9';
+                document.getElementById('display').innerText = 'NOW!';
+            }, Math.random() * 3000 + 2000);
+        } else if (curMode === 'estimate') {
+            state = 'RUN'; startTime = Date.now();
+            document.getElementById('display').innerText = 'STOP!';
+        }
+    } else if (state === 'WAIT' && curMode === 'reflex') {
+        clearTimeout(taskTimer); alert('TOO FAST'); switchTask('reflex');
+    } else if (state === 'RUN') {
+        if (curMode === 'reflex') finishTask((Date.now() - startTime)/1000);
+        if (curMode === 'burst') { count++; document.getElementById('display').innerText = count; }
+        if (curMode === 'estimate') finishTask(Math.abs(10 - (Date.now() - startTime)/1000));
+    }
+};
+
+async function finishTask(score) {
+    state = 'RESULT';
+    document.getElementById('main-area').style.background = 'white';
+    const unit = (curMode === 'burst' || curMode === 'multi') ? ' pts' : 's';
+    document.getElementById('display').innerText = score.toFixed(3) + unit;
+    document.getElementById('sub').innerText = 'RESTART';
+    if (_client) {
+        await _client.from('global_ranking').insert([{ name: userName, score, mode: curMode }]);
+        loadMetrics();
+    }
+}
+
+async function loadMetrics() {
+    if (!_client) return;
+    const isHigh = (curMode === 'burst' || curMode === 'multi');
+    const { data, error } = await _client.from('global_ranking').select('*').eq('mode', curMode).order('score', { ascending: !isHigh }).limit(10);
+    const list = document.getElementById('data-list');
+    if (error) { list.innerText = "Sync Error"; return; }
+    if (!data || data.length === 0) { list.innerText = "No data recorded."; return; }
+    list.innerHTML = `<div style="text-align:center;font-size:10px;color:#bbb;margin-bottom:5px;">TOP 10 - ${curMode.toUpperCase()}</div>` + 
+        data.map((r, i) => `<div class="data-item"><span>${i+1}. ${r.name}</span><span>${r.score.toFixed(3)}</span></div>`).join('');
+}
+
+init();
+</script>
+</body>
+</html>
